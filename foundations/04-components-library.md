@@ -3,82 +3,108 @@
 هذا الملف يوثق جميع المكونات الجاهزة للاستخدام في المنصة.
 كل مكون يحتوي على: الاستخدام، الجدول المرتبط، الميزات، مثال HTML/JS، والخيارات المتاحة.
 
----
+المراجع المرتبطة:
+- الأسس البصرية (ألوان/مسافات/خطوط): 01-design-system.md
+- بنية السلة المعتمدة والحالات الخاصة: 02-user-flow.md / 05-edge-cases.md
+- الاستعلامات المعتمدة للبطاقات: 03-queries-reference.md
+- الدوال الآمنة (إلغاء/دفع/رسائل): 07-database-security-rls.md
 
 ## 1. مقدمة
 
 ### 1.1 الفرق بين Design System و Components Library
 
 | الملف | التركيز | المحتوى |
-|-------|---------|---------|
-| `01-design-system.md` | الأسس البصرية | الألوان، الطباعة، المسافات، CSS variables |
-| `04-components-library.md` | المكونات الجاهزة | HTML/JS components، الاستخدام، الأمثلة |
+|---|---|---|
+| 01-design-system.md | الأسس البصرية | الألوان، الطباعة، المسافات، CSS variables |
+| 04-components-library.md | المكونات الجاهزة | HTML/JS components، الاستخدام، الأمثلة |
 
 ### 1.2 قواعد الاستخدام
 
-✅ **افعل:**
+✅ افعل:
 - استخدم المكونات من `shared/components/` دائماً
 - لا تعيد كتابة مكون موجود
 - اتبع نمط الـ Props/Options المحدد
 - اختبر على جميع الأحجام (mobile, tablet, desktop)
+- مرّر بيانات معرّبة (escaped) لأي حقل مولّد من المستخدم أو النشاط
 
-❌ **لا تفعل:**
+❌ لا تفعل:
 - لا تنشئ مكوناً مخصصاً في صفحة فردية
 - لا تعدل على CSS المكون مباشرة (استخدم الـ options)
-- لا تستخدم `innerHTML` مع بيانات المستخدم (XSS risk)
+- لا تستخدم `innerHTML` مع بيانات المستخدم بدون تعقيم (XSS risk)
 
----
+### 1.3 تعقيم البيانات (إلزامي في كل createXCard)
+
+```js
+// في shared/utils/sanitize.js
+export function escapeHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+```
+
+قاعدة: كل حقل نصي قادم من قاعدة البيانات (أسماء، تعليقات، أوصاف) يُمرر عبر `escapeHtml()` قبل إدراجه في القالب. الروابط والصور تُتحقق من أنها تبدأ بـ `https://` أو من Supabase Storage فقط.
 
 ## 2. مكونات البطاقات (Cards)
 
 ### 2.1 `card-salon.js` - بطاقة صالون
 
-**الاستخدام:** عرض الصالونات في `salons.html` و `index.html`
-**الجدول:** `businesses` (type='salon')
+الاستخدام: عرض الصالونات في `salons.html` و `index.html`
+الجدول: `businesses` (type='salon')
 
-#### مثال HTML:
+مثال JavaScript (جلب البيانات مع عدّ الخدمات المتاحة وأقل سعر):
 
-```html
-<div id="salons-container" class="cards-grid">
-  <!-- يتم ملؤها ديناميكياً -->
-</div>
-```
-
-#### مثال JavaScript:
-
-```javascript
+```js
 import { createSalonCard } from './shared/components/card-salon.js';
 
 async function renderSalons() {
-  const { data: salons } = await supabase
+  const { data: salons, error } = await supabase
     .from('businesses')
     .select(`
-      *,
-      services(count),
-      branches(count)
+      id, name, city, logo_url, cover_url, rating, reviews_count, is_verified,
+      working_hours,
+      services(id, price),
+      branches(id)
     `)
     .eq('type', 'salon')
     .eq('status', 'active')
-    .is('deleted_at', null);
-  
+    .is('deleted_at', null)
+    .eq('services.is_available', true);
+  if (error) throw error;
+
+  const enriched = (salons || []).map(salon => ({
+    ...salon,
+    services_count: salon.services.length,
+    min_price: salon.services.length > 0
+      ? Math.min(...salon.services.map(s => s.price))
+      : null,
+    branches_count: salon.branches.length,
+    services: undefined,
+    branches: undefined
+  }));
+
   const container = document.getElementById('salons-container');
-  container.innerHTML = salons.map(salon => createSalonCard(salon)).join('');
+  container.innerHTML = enriched.map(salon => createSalonCard(salon)).join('');
 }
 ```
 
-#### الميزات:
+الميزات:
 - صورة الغلاف + الشعار
 - الاسم + المدينة
 - التقييم بالنجوم + عدد التقييمات
 - عدد الخدمات + أقل سعر
-- Badge "مفتوح الآن" / "مغلق"
+- Badge "مفتوح الآن" / "مغلق" (محسوبة من working_hours)
 - Badge "موثق" (إن وجد)
-- زر المفضلة (toggle)
+- زر المفضلة (toggle عبر جدول favorites)
 - Hover effect
 
-#### Options:
+Options:
 
-```javascript
+```js
 createSalonCard(salon, {
   showCover: true,           // إظهار صورة الغلاف
   showLogo: true,            // إظهار الشعار
@@ -93,82 +119,90 @@ createSalonCard(salon, {
 });
 ```
 
----
-
 ### 2.2 `card-store.js` - بطاقة متجر
 
-**الاستخدام:** عرض المتاجر في `shop.html`
-**الجدول:** `businesses` (type='store')
+الاستخدام: عرض المتاجر في `shop.html`
+الجدول: `businesses` (type='store')
 
-#### مثال JavaScript:
+مثال JavaScript:
 
-```javascript
+```js
 import { createStoreCard } from './shared/components/card-store.js';
 
-const { data: stores } = await supabase
+const { data: stores, error } = await supabase
   .from('businesses')
-  .select(`*, products(count)`)
+  .select(`id, name, city, description, logo_url, rating, is_verified, products(id)`)
   .eq('type', 'store')
-  .eq('status', 'active');
+  .eq('status', 'active')
+  .is('deleted_at', null)
+  .eq('products.is_available', true);
+if (error) throw error;
 
-container.innerHTML = stores.map(store => createStoreCard(store)).join('');
+const enriched = (stores || []).map(store => ({
+  ...store,
+  products_count: store.products.length,
+  products: undefined
+}));
+container.innerHTML = enriched.map(store => createStoreCard(store)).join('');
 ```
 
-#### الميزات:
+الميزات:
 - الشعار + الاسم
 - المدينة + الوصف المختصر
-- التقييم + عدد المنتجات
+- التقييم + عدد المنتجات المتاحة
 - Badge "موثق"
-- ⚠️ **لا تعرض معلومات تواصل مباشرة** (قرار معماري)
-
----
+- ⚠️ لا تعرض معلومات تواصل مباشرة (قرار معماري: زر "تواصل عبر المنصة" فقط)
 
 ### 2.3 `card-product.js` - بطاقة منتج
 
-**الاستخدام:** عرض المنتجات في `shop.html` وصفحات أخرى
-**الجدول:** `products` + `reviews` (للتقييم)
+الاستخدام: عرض المنتجات في `shop.html` وصفحات أخرى
+الجدول: `products` + `reviews` (للتقييم) + `businesses` (للمتجر)
 
-#### مثال JavaScript:
+مثال JavaScript:
 
-```javascript
+```js
 import { createProductCard } from './shared/components/card-product.js';
 
-const { data: products } = await supabase
+const { data: products, error } = await supabase
   .from('products')
   .select(`
     *,
+    seller:businesses(id, name, logo_url, is_verified),
     category:categories(name),
     reviews(rating)
   `)
   .eq('seller_id', storeId)
-  .eq('is_available', true);
+  .eq('is_available', true)
+  .is('deleted_at', null);
+if (error) throw error;
 
-// حساب التقييم يدوياً
-const productsWithRating = products.map(p => ({
-  ...p,
-  avg_rating: p.reviews.length > 0
-    ? p.reviews.reduce((sum, r) => sum + r.rating, 0) / p.reviews.length
-    : 0,
-  reviews_count: p.reviews.length
-}));
-
-container.innerHTML = productsWithRating
-  .map(p => createProductCard(p))
-  .join('');
+// حساب التقييم يدوياً (لا يوجد rating في products)
+const productsWithRating = products.map(p => {
+  const ratings = (p.reviews || []).map(r => r.rating);
+  return {
+    ...p,
+    avg_rating: ratings.length > 0
+      ? ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length
+      : 0,
+    reviews_count: ratings.length,
+    reviews: undefined
+  };
+});
+container.innerHTML = productsWithRating.map(p => createProductCard(p)).join('');
 ```
 
-#### الميزات:
+الميزات:
 - الصورة + الاسم + الفئة
 - التقييم (محسوب من reviews)
 - السعر الحالي + السعر القديم (إن وجد)
 - Badge "خصم X%" / "جديد" / "مميز"
 - زر المفضلة
-- زر "أضف للسلة"
+- زر "أضف للسلة" (يضيف seller_id و image_url لبنية السلة المعتمدة)
 - زر "عرض سريع" (Modal)
 
-#### Options:
+Options:
 
-```javascript
+```js
 createProductCard(product, {
   showRating: true,
   showOldPrice: true,
@@ -181,58 +215,76 @@ createProductCard(product, {
 });
 ```
 
----
-
 ### 2.4 `card-service.js` - بطاقة خدمة
 
-**الاستخدام:** عرض الخدمات في `details-salon.html`
-**الجدول:** `services`
+الاستخدام: عرض الخدمات في `details-salon.html`
+الجدول: `services`
 
-#### مثال JavaScript:
+مثال JavaScript:
 
-```javascript
+```js
 import { createServiceCard } from './shared/components/card-service.js';
 
 const { data: services } = await supabase
   .from('services')
   .select(`*, category:categories(name)`)
   .eq('business_id', salonId)
-  .eq('is_available', true);
-
+  .eq('is_available', true)
+  .is('deleted_at', null);
 container.innerHTML = services.map(s => createServiceCard(s)).join('');
 ```
 
-#### الميزات:
+الميزات:
 - الأيقونة + الاسم + الوصف
 - المدة بالدقائق
 - الفئة
 - السعر
 - زر "احجز الآن"
 
----
-
 ### 2.5 `card-staff.js` - بطاقة موظف
 
-**الاستخدام:** عرض فريق العمل في `details-salon.html`
-**الجدول:** `staff`
+الاستخدام: عرض فريق العمل في `details-salon.html`
+الجدول: `staff`
 
-#### الميزات:
+مثال JavaScript:
+
+```js
+import { createStaffCard } from './shared/components/card-staff.js';
+
+const { data: staff } = await supabase
+  .from('staff')
+  .select(`
+    id, full_name, role, specialties, avatar_url, rating, is_available,
+    bookings(id, start_time, end_time)
+  `)
+  .eq('business_id', salonId)
+  .is('deleted_at', null)
+  .eq('bookings.booking_date', new Date().toISOString().split('T')[0])
+  .in('bookings.status', ['pending', 'confirmed']);
+
+const enriched = (staff || []).map(member => ({
+  ...member,
+  status: computeStaffStatus(member), // متاح / مشغول / غير متصل
+  bookings: undefined
+}));
+container.innerHTML = enriched.map(m => createStaffCard(m)).join('');
+```
+
+الميزات:
 - الصورة + الاسم
 - المسمى الوظيفي
 - التقييم (إن وجد)
 - التخصصات (badges)
 - حالة: متاح / مشغول / غير متصل
 
----
-
 ### 2.6 `card-review.js` - بطاقة تقييم
 
-**الاستخدام:** عرض التقييمات في `details-salon.html` و `details-store.html`
-**الجدول:** `reviews`
+الاستخدام: عرض التقييمات في `details-salon.html` و `details-store.html`
+الجدول: `reviews`
 
-#### مثال JavaScript:
+مثال JavaScript:
 
-```javascript
+```js
 import { createReviewCard } from './shared/components/card-review.js';
 
 const { data: reviews } = await supabase
@@ -244,28 +296,26 @@ const { data: reviews } = await supabase
   `)
   .eq('business_id', businessId)
   .order('created_at', { ascending: false });
-
 container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 ```
 
-#### الميزات:
-- صورة المقيّم + الاسم
+الميزات:
+- صورة المقيّم + الاسم (escaped)
 - التقييم بالنجوم
 - التاريخ (نسبي: "منذ 3 أيام")
-- النص
+- النص (escaped)
 - الصور (gallery)
 - اسم الموظف (إن وجد staff_id)
-- رد المالك (إن وجد)
+- رد المالك (إن وجد: reply + replied_at)
 - زر "مفيد" (helpful_count)
-
----
+- Badge "عملية موثقة" عند is_verified_purchase
 
 ### 2.7 `card-booking.js` - بطاقة حجز
 
-**الاستخدام:** عرض الحجوزات في `profile/customer.html`
-**الجدول:** `bookings`
+الاستخدام: عرض الحجوزات في `profile/customer.html`
+الجدول: `bookings`
 
-#### الميزات:
+الميزات:
 - Badge الحالة (pending/confirmed/completed/cancelled)
 - اسم الخدمة + اسم الصالون
 - التاريخ + الوقت
@@ -274,14 +324,16 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 - الإضافات (إن وجدت)
 - أزرار: إلغاء / تفاصيل / تقييم
 
----
+سلوك الأزرار:
+- إلغاء: يستدعي `cancel_booking_secure` (المرجع 07) ويعرض نسبة الاسترجاع قبل التأكيد
+- تقييم: يفتح نموذج التقييم بعد فحص الأهلية (المرجع 05)
 
 ### 2.8 `card-order.js` - بطاقة طلب
 
-**الاستخدام:** عرض الطلبات في `orders/index.html` و `dashboard/orders/index.html`
-**الجدول:** `orders` + `order_items`
+الاستخدام: عرض الطلبات في `orders/index.html` و `dashboard/orders/index.html`
+الجدول: `orders` + `order_items`
 
-#### الميزات:
+الميزات:
 - رقم الطلب + Badge الحالة
 - المنتجات (صور مصغرة)
 - المجموع + الخصم
@@ -289,86 +341,96 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 - رقم التتبع (إن وجد)
 - أزرار: تتبع / إلغاء / عرض / تقييم
 
----
+سلوك الأزرار:
+- إلغاء (عميل): يستدعي `cancel_order_secure` للحالتين pending/processing فقط
 
 ### 2.9 `card-message.js` - بطاقة محادثة
 
-**الاستخدام:** عرض المحادثات في `messages/inbox.html`
-**الجدول:** `conversations` + `messages`
+الاستخدام: عرض المحادثات في `messages/inbox.html`
+الجدول: `conversations` + `messages`
 
-#### الميزات:
+الميزات:
 - صورة النشاط + الاسم
-- آخر رسالة (مقتطعة)
+- آخر رسالة (مقتطعة وescaped)
 - الوقت (نسبي)
 - عداد الرسائل غير المقروءة
 - Badge "موثق"
 
----
+جلب البيانات (صيغة Nested Ordering الصحيحة):
+
+```js
+const { data, error } = await supabase
+  .from('conversations')
+  .select(`
+    *,
+    business:businesses(name, logo_url, is_verified),
+    last_message:messages(content, created_at, sender_id, message_type)
+  `)
+  .eq('customer_id', userId)
+  .order('last_message_at', { ascending: false })
+  .order('created_at', { foreignTable: 'messages', ascending: false })
+  .limit(1, { foreignTable: 'messages' });
+
+const conversations = (data || []).map(c => ({
+  ...c,
+  last_message: c.last_message?.[0] || null
+}));
+```
 
 ### 2.10 `card-notification.js` - بطاقة إشعار
 
-**الاستخدام:** عرض الإشعارات في `dashboard/notifications.html`
-**الجدول:** `notifications`
+الاستخدام: عرض الإشعارات في `dashboard/notifications.html`
+الجدول: `notifications`
 
-#### الميزات:
-- الأيقونة (حسب النوع)
+الميزات:
+- الأيقونة (حسب النوع: booking/order/message/review/system/wallet/promotion)
 - العنوان + الرسالة
 - الوقت (نسبي)
 - حالة: مقروء / غير مقروء
-- زر حذف
-
----
+- زر حذف (delete own فقط عبر RLS)
 
 ### 2.11 `card-offer.js` - بطاقة عرض
 
-**الاستخدام:** عرض العروض في `index.html`
-**الجدول:** `offers`
+الاستخدام: عرض العروض في `index.html`
+الجدول: `offers`
 
-#### الميزات:
+الميزات:
 - نسبة الخصم + الأيقونة
 - العنوان + الوصف
-- مؤقت العد التنازلي (countdown)
+- مؤقت العد التنازلي (countdown حتى end_date)
 - زر CTA
-
----
 
 ### 2.12 `card-coupon.js` - بطاقة كوبون
 
-**الاستخدام:** عرض الكوبونات في `profile/customer.html`
-**الجدول:** `coupons`
+الاستخدام: عرض الكوبونات في `profile/customer.html`
+الجدول: `coupons`
 
-#### الميزات:
-- الكود (قابل للنسخ)
+الميزات:
+- الكود (قابل للنسخ عبر Clipboard API)
 - نوع الخصم + القيمة
 - تاريخ الانتهاء
 - زر نسخ / استخدام
 
----
-
 ### 2.13 `card-banner.js` - بطاقة بانر
 
-**الاستخدام:** عرض البانرات في `index.html` وصفحات أخرى
-**الجدول:** `banners`
+الاستخدام: عرض البانرات في `index.html` وصفحات أخرى
+الجدول: `banners`
 
-#### الميزات:
+الميزات:
 - الصورة + العنوان
-- الرابط
+- الرابط (داخل المنصة أو خارجي موثوق فقط)
 - مؤقت العد التنازلي (إن وجد)
-
----
 
 ### 2.14 `card-concierge.js` - بطاقة خدمة VIP
 
-**الاستخدام:** عرض خدمات الكونسيرج (الخدمات المنزلية)
+الاستخدام: عرض خدمات الكونسيرج (الخدمات المنزلية)
 
-#### الميزات:
+الميزات:
 - Badge VIP
 - الأيقونة + العنوان + الوصف
 - المميزات (قائمة)
 - السعر
 - زر "طلب الخدمة"
-
----
 
 ## 3. مكونات النماذج (Forms)
 
@@ -487,6 +549,8 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 </div>
 ```
 
+ملاحظة: جميع عمليات الرفع تمر عبر `uploadImage()` من `shared/utils/images-utils.js` (تحقق نوع/حجم/أبعاد ثم رفع لـ Supabase Storage).
+
 ### 3.7 نموذج كامل (Complete Form)
 
 ```html
@@ -503,12 +567,10 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
       </select>
     </div>
   </div>
-  
   <div class="form-group">
     <label class="form-label">الوصف</label>
     <textarea class="form-control" rows="4"></textarea>
   </div>
-  
   <div class="form-actions">
     <button type="button" class="btn btn-secondary">إلغاء</button>
     <button type="submit" class="btn btn-primary">
@@ -519,13 +581,11 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 </form>
 ```
 
----
-
 ## 4. مكونات التفاعل (Interactive)
 
 ### 4.1 النوافذ المنبثقة (Modals)
 
-#### Modal تأكيد:
+Modal تأكيد:
 
 ```html
 <div class="modal-overlay" id="deleteModal">
@@ -539,10 +599,10 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
       لا يمكن التراجع عن هذا الإجراء.
     </p>
     <div class="modal-footer">
-      <button class="btn btn-secondary" onclick="closeModal('deleteModal')">
+      <button class="btn btn-secondary" data-close-modal="deleteModal">
         إلغاء
       </button>
-      <button class="btn btn-danger" onclick="confirmDelete()">
+      <button class="btn btn-danger" id="confirmDeleteBtn">
         <i class="fas fa-trash"></i>
         <span>حذف</span>
       </button>
@@ -551,14 +611,14 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 </div>
 ```
 
-#### Modal نموذج:
+Modal نموذج:
 
 ```html
 <div class="modal-overlay" id="addServiceModal">
   <div class="modal">
     <div class="modal-header">
       <h3 class="modal-title">إضافة خدمة</h3>
-      <button class="modal-close" onclick="closeModal('addServiceModal')">
+      <button class="modal-close" data-close-modal="addServiceModal">
         <i class="fas fa-times"></i>
       </button>
     </div>
@@ -581,10 +641,10 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
       </form>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-secondary" onclick="closeModal('addServiceModal')">
+      <button class="btn btn-secondary" data-close-modal="addServiceModal">
         إلغاء
       </button>
-      <button class="btn btn-primary" onclick="submitService()">
+      <button class="btn btn-primary" id="submitServiceBtn">
         <i class="fas fa-save"></i>
         <span>حفظ</span>
       </button>
@@ -593,17 +653,15 @@ container.innerHTML = reviews.map(r => createReviewCard(r)).join('');
 </div>
 ```
 
-#### JavaScript للـ Modal:
+JavaScript للـ Modal (بدون inline handlers):
 
-```javascript
-// فتح Modal
+```js
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
   modal.classList.add('active');
   document.body.style.overflow = 'hidden';
 }
 
-// إغلاق Modal
 function closeModal(modalId) {
   const modal = document.getElementById(modalId);
   modal.classList.remove('active');
@@ -616,6 +674,8 @@ document.addEventListener('click', (e) => {
     e.target.classList.remove('active');
     document.body.style.overflow = '';
   }
+  const closer = e.target.closest('[data-close-modal]');
+  if (closer) closeModal(closer.dataset.closeModal);
 });
 
 // إغلاق بمفتاح Escape
@@ -629,49 +689,44 @@ document.addEventListener('keydown', (e) => {
 });
 ```
 
----
-
 ### 4.2 التبويبات (Tabs)
 
 ```html
 <div class="tabs">
-  <div class="tabs-header">
-    <button class="tab-btn active" data-tab="services">الخدمات</button>
-    <button class="tab-btn" data-tab="staff">الفريق</button>
-    <button class="tab-btn" data-tab="reviews">التقييمات</button>
+  <div class="tabs-header" role="tablist">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="services">الخدمات</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="staff">الفريق</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="reviews">التقييمات</button>
   </div>
   <div class="tabs-content">
-    <div class="tab-pane active" id="services">
+    <div class="tab-pane active" id="services" role="tabpanel">
       <!-- محتوى الخدمات -->
     </div>
-    <div class="tab-pane" id="staff">
+    <div class="tab-pane" id="staff" role="tabpanel">
       <!-- محتوى الفريق -->
     </div>
-    <div class="tab-pane" id="reviews">
+    <div class="tab-pane" id="reviews" role="tabpanel">
       <!-- محتوى التقييمات -->
     </div>
   </div>
 </div>
 ```
 
-```javascript
-// تفعيل التبويبات
+```js
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const tabId = btn.dataset.tab;
-    
-    // تحديث الأزرار
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
     btn.classList.add('active');
-    
-    // تحديث المحتوى
+    btn.setAttribute('aria-selected', 'true');
     document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.remove('active'));
     document.getElementById(tabId).classList.add('active');
   });
 });
 ```
-
----
 
 ### 4.3 الأكورديون (Accordion)
 
@@ -698,13 +753,12 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 </div>
 ```
 
-```javascript
+```js
 document.querySelectorAll('.accordion-header').forEach(header => {
   header.addEventListener('click', () => {
     const item = header.parentElement;
     const content = item.querySelector('.accordion-content');
     const icon = header.querySelector('.accordion-icon');
-    
     item.classList.toggle('active');
     content.classList.toggle('active');
     icon.classList.toggle('fa-chevron-down');
@@ -713,13 +767,11 @@ document.querySelectorAll('.accordion-header').forEach(header => {
 });
 ```
 
----
-
 ### 4.4 Dropdown
 
 ```html
 <div class="dropdown">
-  <button class="dropdown-toggle" onclick="toggleDropdown(this)">
+  <button class="dropdown-toggle" aria-haspopup="true" aria-expanded="false">
     <span>خيارات</span>
     <i class="fas fa-chevron-down"></i>
   </button>
@@ -741,21 +793,16 @@ document.querySelectorAll('.accordion-header').forEach(header => {
 </div>
 ```
 
----
-
 ### 4.5 Tooltip
 
 ```html
 <button class="btn btn-primary" data-tooltip="حفظ التغييرات">
   <i class="fas fa-save"></i>
 </button>
-
 <button class="btn btn-secondary" data-tooltip="إلغاء" data-position="top">
   <i class="fas fa-times"></i>
 </button>
 ```
-
----
 
 ### 4.6 Progress Bar
 
@@ -782,8 +829,6 @@ document.querySelectorAll('.accordion-header').forEach(header => {
   </div>
 </div>
 ```
-
----
 
 ## 5. مكونات عرض البيانات (Data Display)
 
@@ -825,8 +870,6 @@ document.querySelectorAll('.accordion-header').forEach(header => {
 </div>
 ```
 
----
-
 ### 5.2 قائمة (List)
 
 ```html
@@ -846,8 +889,6 @@ document.querySelectorAll('.accordion-header').forEach(header => {
 </ul>
 ```
 
----
-
 ### 5.3 إحصائيات (Stats)
 
 ```html
@@ -865,7 +906,6 @@ document.querySelectorAll('.accordion-header').forEach(header => {
       <span>12%</span>
     </div>
   </div>
-  
   <div class="stat-card">
     <div class="stat-icon primary">
       <i class="fas fa-money-bill"></i>
@@ -881,8 +921,6 @@ document.querySelectorAll('.accordion-header').forEach(header => {
   </div>
 </div>
 ```
-
----
 
 ### 5.4 Rating Stars
 
@@ -908,16 +946,13 @@ document.querySelectorAll('.accordion-header').forEach(header => {
 </div>
 ```
 
-```javascript
-// تفعيل التقييم التفاعلي
+```js
 document.querySelectorAll('.rating-stars.interactive').forEach(container => {
   const stars = container.querySelectorAll('.far.fa-star');
-  
   stars.forEach(star => {
     star.addEventListener('click', () => {
       const value = parseInt(star.dataset.value);
       container.dataset.rating = value;
-      
       stars.forEach(s => {
         const starValue = parseInt(s.dataset.value);
         s.classList.toggle('fas', starValue <= value);
@@ -927,8 +962,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
   });
 });
 ```
-
----
 
 ### 5.5 Timeline
 
@@ -943,7 +976,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
       <div class="timeline-time">10:30 صباحاً</div>
     </div>
   </div>
-  
   <div class="timeline-item active">
     <div class="timeline-marker">
       <i class="fas fa-truck"></i>
@@ -953,7 +985,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
       <div class="timeline-time">2:15 مساءً</div>
     </div>
   </div>
-  
   <div class="timeline-item">
     <div class="timeline-marker">
       <i class="fas fa-home"></i>
@@ -966,8 +997,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 </div>
 ```
 
----
-
 ### 5.6 Avatar
 
 ```html
@@ -975,30 +1004,24 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 <div class="avatar avatar-sm">
   <img src="user.jpg" alt="User">
 </div>
-
 <!-- Avatar بحجم متوسط -->
 <div class="avatar avatar-md">
   <img src="user.jpg" alt="User">
 </div>
-
 <!-- Avatar بحجم كبير -->
 <div class="avatar avatar-lg">
   <img src="user.jpg" alt="User">
 </div>
-
 <!-- Avatar مع حالة -->
 <div class="avatar avatar-md">
   <img src="user.jpg" alt="User">
   <span class="avatar-status online"></span>
 </div>
-
 <!-- Avatar مع الحروف الأولى -->
 <div class="avatar avatar-md avatar-initials">
   <span>أ م</span>
 </div>
 ```
-
----
 
 ### 5.7 Badge
 
@@ -1022,14 +1045,12 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 <span class="badge badge-order-shipped">تم الشحن</span>
 ```
 
----
-
 ## 6. مكونات التنقل (Navigation)
 
 ### 6.1 Breadcrumbs
 
 ```html
-<nav class="breadcrumbs">
+<nav class="breadcrumbs" aria-label="مسار التنقل">
   <a href="/" class="breadcrumb-item">
     <i class="fas fa-home"></i>
     <span>الرئيسية</span>
@@ -1040,8 +1061,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
   <span class="breadcrumb-item active">صالون الأناقة</span>
 </nav>
 ```
-
----
 
 ### 6.2 Pagination
 
@@ -1061,8 +1080,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 </div>
 ```
 
----
-
 ### 6.3 Sidebar (للوحة التحكم)
 
 ```html
@@ -1070,7 +1087,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
   <div class="sidebar-header">
     <img src="logo.png" alt="Logo" class="sidebar-logo">
   </div>
-  
   <nav class="sidebar-nav">
     <a href="/dashboard" class="sidebar-link active">
       <i class="fas fa-home"></i>
@@ -1093,7 +1109,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
       <span>الطلبات</span>
     </a>
   </nav>
-  
   <div class="sidebar-footer">
     <a href="/dashboard/settings" class="sidebar-link">
       <i class="fas fa-cog"></i>
@@ -1102,8 +1117,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
   </div>
 </aside>
 ```
-
----
 
 ## 7. مكونات خاصة بالمنصة (Platform-specific)
 
@@ -1120,7 +1133,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
       <i class="fas fa-chevron-left"></i>
     </button>
   </div>
-  
   <div class="calendar-grid">
     <div class="calendar-day-name">أحد</div>
     <div class="calendar-day-name">إثنين</div>
@@ -1129,7 +1141,6 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
     <div class="calendar-day-name">خميس</div>
     <div class="calendar-day-name">جمعة</div>
     <div class="calendar-day-name">سبت</div>
-    
     <!-- أيام -->
     <div class="calendar-day disabled">29</div>
     <div class="calendar-day disabled">30</div>
@@ -1143,7 +1154,7 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 </div>
 ```
 
----
+قواعد التعطيل: التواريخ السابقة، أيام الإغلاق في working_hours، العطلات من جدول holidays.
 
 ### 7.2 اختيار الوقت (Time Slots)
 
@@ -1158,21 +1169,16 @@ document.querySelectorAll('.rating-stars.interactive').forEach(container => {
 </div>
 ```
 
-```javascript
-// تفعيل اختيار الوقت
+```js
 document.querySelectorAll('.time-slot.available').forEach(slot => {
   slot.addEventListener('click', () => {
     document.querySelectorAll('.time-slot').forEach(s => s.classList.remove('selected'));
     slot.classList.add('selected');
-    
-    // تحديث الوقت المختار
     const selectedTime = slot.textContent;
     console.log('الوقت المختار:', selectedTime);
   });
 });
 ```
-
----
 
 ### 7.3 السلة (Cart)
 
@@ -1180,11 +1186,10 @@ document.querySelectorAll('.time-slot.available').forEach(slot => {
 <div class="cart-sidebar">
   <div class="cart-header">
     <h3>سلة التسوق</h3>
-    <button class="cart-close" onclick="toggleCart()">
+    <button class="cart-close" data-cart-toggle>
       <i class="fas fa-times"></i>
     </button>
   </div>
-  
   <div class="cart-items">
     <div class="cart-item">
       <img src="product.jpg" alt="Product" class="cart-item-image">
@@ -1194,13 +1199,12 @@ document.querySelectorAll('.time-slot.available').forEach(slot => {
         <div class="cart-item-price">150 MAD</div>
       </div>
       <div class="cart-item-quantity">
-        <button class="qty-btn minus">-</button>
+        <button class="qty-btn minus" data-qty="-1">-</button>
         <span class="qty-value">2</span>
-        <button class="qty-btn plus">+</button>
+        <button class="qty-btn plus" data-qty="1">+</button>
       </div>
     </div>
   </div>
-  
   <div class="cart-footer">
     <div class="cart-coupon">
       <input type="text" placeholder="كود الخصم" class="form-control">
@@ -1228,59 +1232,69 @@ document.querySelectorAll('.time-slot.available').forEach(slot => {
 </div>
 ```
 
-```javascript
-// إدارة السلة
+إدارة السلة (البنية المعتمدة):
+
+```js
 const CART_KEY = 'bf-cart';
+
+// بنية عنصر السلة المعتمدة:
+// { product_id, variant_id, seller_id, name, image_url, price, quantity }
 
 function getCart() {
   const cart = localStorage.getItem(CART_KEY);
-  return cart ? JSON.parse(cart) : { items: [], coupon_code: null };
+  return cart
+    ? JSON.parse(cart)
+    : { items: [], coupon_code: null, shipping_method_id: null };
+}
+
+function saveCart(cart) {
+  localStorage.setItem(CART_KEY, JSON.stringify(cart));
+  window.dispatchEvent(new Event('bf-cart-updated'));
 }
 
 function addToCart(product, variant = null, quantity = 1) {
   const cart = getCart();
   const existingItem = cart.items.find(
-    item => item.product_id === product.id && 
-            item.variant_id === variant?.id
+    item => item.product_id === product.id &&
+            item.variant_id === (variant?.id || null)
   );
-  
   if (existingItem) {
     existingItem.quantity += quantity;
   } else {
     cart.items.push({
       product_id: product.id,
       variant_id: variant?.id || null,
+      seller_id: product.seller_id,
       name: product.name,
-      image: product.image_url,
+      image_url: product.image_url,
       price: variant?.price || product.price,
       quantity
     });
   }
-  
-  localStorage.setItem(CART_KEY, JSON.stringify(cart));
-  window.dispatchEvent(new Event('bf-cart-updated'));
+  saveCart(cart);
 }
 
 function updateCartQuantity(productId, variantId, quantity) {
   const cart = getCart();
   const item = cart.items.find(
-    i => i.product_id === productId && i.variant_id === variantId
+    i => i.product_id === productId && i.variant_id === (variantId || null)
   );
-  
   if (item) {
-    item.quantity = quantity;
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
-    window.dispatchEvent(new Event('bf-cart-updated'));
+    if (quantity <= 0) {
+      cart.items = cart.items.filter(i => i !== item);
+    } else {
+      item.quantity = quantity;
+    }
+    saveCart(cart);
   }
 }
 
 function removeFromCart(productId, variantId) {
   const cart = getCart();
   cart.items = cart.items.filter(
-    i => !(i.product_id === productId && i.variant_id === variantId)
+    i => !(i.product_id === productId && i.variant_id === (variantId || null))
   );
-  localStorage.setItem(CART_KEY, JSON.stringify(cart));
-  window.dispatchEvent(new Event('bf-cart-updated'));
+  saveCart(cart);
 }
 
 // تحديث عداد السلة في Navbar
@@ -1290,8 +1304,6 @@ window.addEventListener('bf-cart-updated', () => {
   document.querySelector('.cart-count').textContent = count;
 });
 ```
-
----
 
 ### 7.4 المحادثة (Chat)
 
@@ -1304,7 +1316,6 @@ window.addEventListener('bf-cart-updated', () => {
       <div class="chat-status online">متصل الآن</div>
     </div>
   </div>
-  
   <div class="chat-messages">
     <div class="message received">
       <div class="message-content">مرحباً، كيف يمكنني مساعدتك؟</div>
@@ -1315,7 +1326,6 @@ window.addEventListener('bf-cart-updated', () => {
       <div class="message-time">10:31</div>
     </div>
   </div>
-  
   <div class="chat-input">
     <button class="chat-attach">
       <i class="fas fa-paperclip"></i>
@@ -1328,14 +1338,15 @@ window.addEventListener('bf-cart-updated', () => {
 </div>
 ```
 
-```javascript
-// Realtime للمحادثات
+Realtime + إرسال آمن:
+
+```js
 import { supabase } from './config/supabase-init.js';
 
 function subscribeToMessages(conversationId, callback) {
   return supabase
     .channel(`messages:${conversationId}`)
-    .on('postgres_changes', 
+    .on('postgres_changes',
       {
         event: 'INSERT',
         schema: 'public',
@@ -1347,21 +1358,56 @@ function subscribeToMessages(conversationId, callback) {
     .subscribe();
 }
 
-async function sendMessage(conversationId, content) {
+async function sendMessage(conversationId, content, messageType = 'text') {
+  const userId = getCurrentUserId();
+
+  // فحص الحظر في الواجهة (المنع الحتمي عبر RLS)
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('is_banned')
+    .eq('id', userId)
+    .single();
+  if (profile?.is_banned) {
+    showNotification('حسابك محظور. لا يمكنك إرسال رسائل', 'error');
+    return { success: false, error: 'banned' };
+  }
+
+  // فحص حالة المحادثة
+  const { data: conversation } = await supabase
+    .from('conversations')
+    .select('status')
+    .eq('id', conversationId)
+    .single();
+  if (conversation?.status === 'closed') {
+    showNotification('هذه المحادثة مغلقة. لا يمكنك إرسال رسائل', 'warning');
+    return { success: false, error: 'conversation_closed' };
+  }
+
   const { data, error } = await supabase
     .from('messages')
     .insert({
       conversation_id: conversationId,
-      sender_id: getCurrentUserId(),
-      content
-    });
-  
+      sender_id: userId,
+      content,
+      message_type: messageType
+    })
+    .select()
+    .single();
   if (error) throw error;
-  return data;
+
+  await supabase
+    .from('conversations')
+    .update({ last_message_at: new Date().toISOString() })
+    .eq('id', conversationId);
+
+  return { success: true, message: data };
+}
+
+// تعليم رسالة كمقروءة: حصراً عبر RPC
+async function markAsRead(messageId) {
+  await supabase.rpc('mark_message_read', { p_message_id: messageId });
 }
 ```
-
----
 
 ### 7.5 خريطة الفروع (Branches Map)
 
@@ -1378,29 +1424,27 @@ async function sendMessage(conversationId, content) {
 </div>
 ```
 
-```javascript
+```js
 // Leaflet Map
 import L from 'leaflet';
 
 function initMap(branches) {
   const map = L.map('map').setView([33.5731, -7.5898], 13);
-  
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© OpenStreetMap'
   }).addTo(map);
-  
   branches.forEach(branch => {
-    L.marker([branch.latitude, branch.longitude])
-      .addTo(map)
-      .bindPopup(`
-        <strong>${branch.name}</strong><br>
-        ${branch.address}
-      `);
+    if (branch.latitude && branch.longitude) {
+      L.marker([branch.latitude, branch.longitude])
+        .addTo(map)
+        .bindPopup(`
+          <strong>${escapeHtml(branch.name)}</strong><br>
+          ${escapeHtml(branch.address)}
+        `);
+    }
   });
 }
 ```
-
----
 
 ## 8. أنماط التجميع (Composition Patterns)
 
@@ -1418,7 +1462,6 @@ function initMap(branches) {
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: var(--spacing-lg);
 }
-
 /* Responsive */
 @media (max-width: 768px) {
   .cards-grid {
@@ -1426,8 +1469,6 @@ function initMap(branches) {
   }
 }
 ```
-
----
 
 ### 8.2 تخطيط Split (Split Layout)
 
@@ -1441,8 +1482,6 @@ function initMap(branches) {
   </main>
 </div>
 ```
-
----
 
 ### 8.3 Hero Section
 
@@ -1462,8 +1501,6 @@ function initMap(branches) {
 </section>
 ```
 
----
-
 ### 8.4 Empty State
 
 ```html
@@ -1479,8 +1516,6 @@ function initMap(branches) {
   </button>
 </div>
 ```
-
----
 
 ## 9. Accessibility (إمكانية الوصول)
 
@@ -1509,12 +1544,11 @@ function initMap(branches) {
 
 ### 9.2 Keyboard Navigation
 
-```javascript
+```js
 // التنقل بلوحة المفاتيح في Dropdown
 dropdown.addEventListener('keydown', (e) => {
   const items = dropdown.querySelectorAll('.dropdown-item');
   const currentIndex = Array.from(items).findIndex(i => i === document.activeElement);
-  
   if (e.key === 'ArrowDown') {
     e.preventDefault();
     const nextIndex = (currentIndex + 1) % items.length;
@@ -1537,15 +1571,13 @@ dropdown.addEventListener('keydown', (e) => {
   width: 1px;
   height: 1px;
   padding: 0;
-  margin: -1px;
+  margin: -1;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
 }
 ```
-
----
 
 ## 10. Responsive Patterns
 
@@ -1558,14 +1590,11 @@ dropdown.addEventListener('keydown', (e) => {
   --breakpoint-lg: 1024px;
   --breakpoint-xl: 1280px;
 }
-
 /* Mobile First */
 .container { padding: var(--spacing-md); }
-
 @media (min-width: 768px) {
   .container { padding: var(--spacing-xl); }
 }
-
 @media (min-width: 1024px) {
   .container { padding: var(--spacing-2xl); }
 }
@@ -1577,13 +1606,11 @@ dropdown.addEventListener('keydown', (e) => {
 .page-title {
   font-size: 1.5rem;
 }
-
 @media (min-width: 768px) {
   .page-title {
     font-size: 2rem;
   }
 }
-
 @media (min-width: 1024px) {
   .page-title {
     font-size: 2.5rem;
@@ -1598,11 +1625,9 @@ dropdown.addEventListener('keydown', (e) => {
   .table-responsive {
     display: block;
   }
-  
   .table-responsive thead {
     display: none;
   }
-  
   .table-responsive tr {
     display: block;
     margin-bottom: var(--spacing-md);
@@ -1610,14 +1635,12 @@ dropdown.addEventListener('keydown', (e) => {
     border-radius: var(--radius-md);
     padding: var(--spacing-md);
   }
-  
   .table-responsive td {
     display: flex;
     justify-content: space-between;
     padding: var(--spacing-xs) 0;
     border: none;
   }
-  
   .table-responsive td::before {
     content: attr(data-label);
     font-weight: var(--font-weight-semibold);
@@ -1625,74 +1648,20 @@ dropdown.addEventListener('keydown', (e) => {
 }
 ```
 
----
-
 ## 11. Checklist للمكون
 
 قبل إنشاء أو استخدام أي مكون، تأكد من:
 
-- [ ] يتبع Design System (ألوان، مسافات، خطوط)
-- [ ] Responsive على جميع الأحجام
-- [ ] Accessible (ARIA labels, keyboard navigation)
-- [ ] يعالج جميع الحالات (empty, loading, error)
-- [ ] يدعم الثيم الداكن
-- [ ] لا يحتوي على XSS vulnerabilities
-- [ ] موثق بأمثلة واضحة
-- [ ] مُختبر على المتصفحات الرئيسية
+[ ] يتبع Design System (ألوان، مسافات، خطوط)
+[ ] Responsive على جميع الأحجام
+[ ] Accessible (ARIA labels, keyboard navigation)
+[ ] يعالج جميع الحالات (empty, loading, error)
+[ ] يدعم الثيم الداكن
+[ ] لا يحتوي على XSS vulnerabilities (escapeHtml لكل بيانات المستخدم)
+[ ] العدّادات (خدمات/منتجات) محسوبة من الصفوف المتاحة فقط
+[ ] أزرار الإجراءات تستدعي الدوال الآمنة المعتمدة (cancel_booking_secure, cancel_order_secure, mark_message_read)
+[ ] بنية السلة المعتمدة مطبقة (seller_id, image_url)
+[ ] موثق بأمثلة واضحة
+[ ] مُختبر على المتصفحات الرئيسية
 
----
-
-**هذا الملف هو المرجع الوحيد المعتمد للمكونات. أي تعديل يجب أن يتم هنا أولاً.**
-```
-
----
-
-تم إنشاء الملف بنجاح! 🎉
-
-**الملف يحتوي على:**
-
-### ✅ **14 مكون بطاقة موثق:**
-- card-salon, card-store, card-product, card-service, card-staff
-- card-review, card-booking, card-order, card-message, card-notification
-- card-offer, card-coupon, card-banner, card-concierge
-
-### ✅ **مكونات النماذج (Forms):**
-- Input, Checkbox, Radio, Select, Textarea, File Upload
-- نموذج كامل مع أمثلة
-
-### ✅ **مكونات التفاعل (Interactive):**
-- Modals (تأكيد + نموذج)
-- Tabs, Accordion, Dropdown, Tooltip
-- Progress Bar
-
-### ✅ **مكونات عرض البيانات:**
-- Tables, Lists, Stats Cards
-- Rating Stars (تفاعلي + ثابت)
-- Timeline, Avatar, Badge
-
-### ✅ **مكونات التنقل:**
-- Breadcrumbs, Pagination, Sidebar
-
-### ✅ **مكونات خاصة بالمنصة:**
-- Booking Calendar
-- Time Slots
-- Cart (مع localStorage + events)
-- Chat (مع Realtime)
-- Branches Map
-
-### ✅ **أنماط التجميع:**
-- Cards Grid, Split Layout, Hero Section, Empty State
-
-### ✅ **Accessibility:**
-- ARIA Labels
-- Keyboard Navigation
-- Screen Reader Only
-
-### ✅ **Responsive Patterns:**
-- Breakpoints
-- Responsive Typography
-- Responsive Tables
-
-### ✅ **Checklist** لكل مكون
-
- 
+هذا الملف هو المرجع الوحيد المعتمد للمكونات. أي تعديل يجب أن يتم هنا أولاً.
