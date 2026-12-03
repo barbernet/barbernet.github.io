@@ -118,10 +118,13 @@ barberflow/
 ```
 
 ### 5.3 التقييمات (Reviews & Ratings)
-- **قاعدة ذهبية:** لا يوجد حقل `rating` في جدول `products` أو `staff`.
-- التقييم يُحسب ديناميكياً أو عبر Trigger من جدول `reviews`.
-- عند عرض المنتجات، يجب جلب `reviews(rating)` وحساب المتوسط في الكود (المرجع `03-queries-reference.md`).
-
+- **قاعدة ذهبية:** لا يوجد حقل `rating` في جدول `products`.
+  التقييم يُحسب ديناميكياً عبر `reviews(rating)` عند عرض المنتجات (المرجع `03-queries-reference.md`).
+- **استثناء مسموح:** جدول `staff` يحتوي على حقل `rating` يُحسب **تلقائياً** عبر Trigger
+  `update_staff_rating` (المرجع `08-database-schema.md §5.2`) من جدول `reviews`.
+  السبب: تجنب `AVG()` في كل عرض موظف (تحسين أداء).
+- **عند عرض المنتجات:** يجب جلب `reviews(rating)` وحساب المتوسط في الكود
+  (المرجع `03-queries-reference.md §2.3` و `04-components-library.md §2.3`).
 ### 5.4 المحفظة والأرباح (Wallet & Earnings)
 - أرباح النشاط التجاري تُودع في محفظة **مالك النشاط** (`profiles.id` المرتبط بـ `businesses.owner_id`)، وليس في `business_id`.
 - تسوية العمولة (Commission) تتم عبر Edge Function `settle-payment` بعد نجاح الدفع.

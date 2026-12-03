@@ -19,48 +19,77 @@ const safetyTimer = setTimeout(() => {
     }
 }, 5000);
 
+// ✅ الأدوار المسموحة فقط
+const VALID_ROLES = ['customer', 'salon', 'store'];
+
 // التحقق من حالة المستخدم
 const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
     clearTimeout(safetyTimer);
     
     if (session?.user) {
         try {
+            // ✅ الخطوة 1: التحقق من تفعيل البريد أولاً
+            if (!session.user.email_confirmed_at) {
+                console.log("⏳ User registered but email not confirmed yet");
+                showNotification("يرجى تفعيل بريدك الإلكتروني للمتابعة", "info");
+                const loader = document.getElementById('pageLoader');
+                if (loader) {
+                    loader.innerHTML = `<div class="loader-logo"><i class="fas fa-cut"></i><span>BarberFlow Pro</span></div><div class="loader-spinner"></div><div class="loader-text">جاري توجيهك لتفعيل البريد...</div>`;
+                    loader.classList.remove('hidden');
+                }
+                setTimeout(() => window.location.replace(resolvePath('VERIFY_EMAIL')), 1500);
+                return;
+            }
+            
+            // ✅ الخطوة 2: البريد مفعل - نتحقق من profile
             const { data: profile, error } = await supabase
                 .from('profiles')
-                .select('role')
+                .select('role, onboarding_status')
                 .eq('id', session.user.id)
                 .single();
-
-            if (!error && profile) {
+            
+            if (!error && profile && profile.role && VALID_ROLES.includes(profile.role)) {
+                // ✅ profile موجود + role صالح → توجيه حسب الدور
                 const routes = {
                     'salon': resolvePath('PROFILE_SALON'),
                     'store': resolvePath('PROFILE_STORE'),
                     'customer': resolvePath('PROFILE_CUSTOMER')
                 };
-                const targetRoute = routes[profile.role] || resolvePath('INDEX');
+                const targetRoute = routes[profile.role] || resolvePath('WELCOME');
                 
                 showNotification("أنت مسجل دخولك بالفعل، جاري توجيهك...", "info");
-                
                 const loader = document.getElementById('pageLoader');
                 if (loader) {
                     loader.innerHTML = `<div class="loader-logo"><i class="fas fa-cut"></i><span>BarberFlow Pro</span></div><div class="loader-spinner"></div><div class="loader-text">جاري توجيهك...</div>`;
                     loader.classList.remove('hidden');
                 }
-                
                 setTimeout(() => window.location.replace(targetRoute), 1500);
+                return;
+            } else if (!error && profile) {
+                // ⚠️ profile موجود لكن role غير صالح - نوجهه لـ welcome لمعالجة الخطأ
+                console.warn("Profile exists but role is invalid:", profile.role);
+                setTimeout(() => window.location.replace(resolvePath('WELCOME')), 1500);
+                return;
+            } else {
+                // ⚠️ profile غير موجود (race condition) - نوجهه لـ welcome
+                console.warn("Profile not found, redirecting to welcome");
+                setTimeout(() => window.location.replace(resolvePath('WELCOME')), 1500);
                 return;
             }
         } catch (error) {
-            console.error("Error checking user role:", error);
+            console.error("Error checking user status:", error);
+            // في حالة الخطأ، نوجهه لـ welcome كإجراء احتياطي
+            setTimeout(() => window.location.replace(resolvePath('WELCOME')), 1500);
+            return;
         }
     }
-
+    
+    // إظهار الصفحة للمستخدمين غير المسجلين
     const loader = document.getElementById('pageLoader');
     if (loader) {
         loader.classList.add('hidden');
         setTimeout(() => loader.remove(), 400);
     }
-    
     initializeRegisterPage();
 });
 
@@ -77,7 +106,10 @@ function initializeRegisterPage() {
     const matchIndicator = document.getElementById('matchIndicator');
     const backToHomeBtn = document.getElementById('backToHomeBtn');
     const googleBtn = document.getElementById('googleBtn');
-
+    
+    // ✅ متغير لمنع النقر المزدوج
+    let isSubmitting = false;
+    
     // التحقق من تطابق كلمات المرور
     function checkPasswordMatch() {
         const pass = passwordInput.value;
@@ -99,16 +131,17 @@ function initializeRegisterPage() {
             return false;
         }
     }
-
+    
     passwordInput.addEventListener('input', checkPasswordMatch);
     confirmPasswordInput.addEventListener('input', checkPasswordMatch);
-
+    
     // ✅ إصلاح زر إظهار/إخفاء كلمة المرور
     document.querySelectorAll('.toggle-password').forEach(btn => {
         btn.addEventListener('click', () => {
             const wrapper = btn.closest('.password-wrapper');
             const input = wrapper ? wrapper.querySelector('input') : null;
             const icon = btn.querySelector('i');
+            
             if (input && icon) {
                 if (input.type === 'password') {
                     input.type = 'text';
@@ -122,15 +155,32 @@ function initializeRegisterPage() {
             }
         });
     });
-
+    
     if (registerForm) {
         registerForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             
+            // ✅ حماية من النقر المزدوج
+            if (isSubmitting) {
+                showNotification("جاري معالجة طلبك، يرجى الانتظار...", "warning");
+                return;
+            }
+            
             const fullName = sanitizeText(fullNameInput.value.trim());
             const email = sanitizeEmail(emailInput.value.trim());
             const password = passwordInput.value;
-            const selectedRole = document.querySelector('input[name="role"]:checked').value;
+            
+            // ✅ التحقق من اختيار الدور
+            const roleInput = document.querySelector('input[name="role"]:checked');
+            if (!roleInput) {
+                return showNotification("يرجى اختيار نوع الحساب (زبون، صالون، أو متجر)", "error");
+            }
+            const selectedRole = roleInput.value;
+            
+            // ✅ التحقق من صلاحية الدور
+            if (!VALID_ROLES.includes(selectedRole)) {
+                return showNotification("نوع الحساب المختار غير صالح", "error");
+            }
             
             if (!fullName || fullName.length < 3) {
                 return showNotification("يرجى إدخال اسم صحيح (3 أحرف على الأقل)", "error");
@@ -148,6 +198,8 @@ function initializeRegisterPage() {
                 return showNotification("كلمة المرور يجب أن تكون 6 أحرف على الأقل", "error");
             }
             
+            // ✅ تفعيل حالة الإرسال
+            isSubmitting = true;
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري إنشاء الحساب...';
             
@@ -169,31 +221,41 @@ function initializeRegisterPage() {
                 if (error) throw error;
                 
                 // ✅ التوجيه المباشر لصفحة الانتظار بدلاً من LOGIN
-                window.location.href = resolvePath('VERIFY_EMAIL');
+                showNotification("تم إنشاء الحساب بنجاح! يرجى تفعيل بريدك الإلكتروني", "success");
+                setTimeout(() => {
+                    window.location.href = resolvePath('VERIFY_EMAIL');
+                }, 1500);
                 
             } catch (error) {
                 console.error("Registration error:", error);
+                
                 let msg = "فشل إنشاء الحساب، يرجى المحاولة مرة أخرى.";
                 
-                if (error.message.includes("invalid_email")) msg = "صيغة البريد الإلكتروني غير صحيحة";
-                if (error.code === "User already registered") msg = "هذا البريد الإلكتروني مستخدم مسبقاً";
+                if (error.message.includes("invalid_email")) {
+                    msg = "صيغة البريد الإلكتروني غير صحيحة";
+                } else if (error.code === "User already registered" || error.message.includes("already registered")) {
+                    msg = "هذا البريد الإلكتروني مستخدم مسبقاً";
+                } else if (error.message.includes("password")) {
+                    msg = "كلمة المرور ضعيفة جداً، يرجى استخدام كلمة مرور أقوى";
+                }
                 
                 showNotification(msg, "error");
-            } finally {
+                
+                // ✅ إعادة تفعيل الزر بعد الخطأ
+                isSubmitting = false;
                 submitBtn.disabled = false;
                 submitBtn.innerHTML = '<span>إنشاء الحساب</span><i class="fas fa-arrow-left"></i>';
             }
         });
     }
-
+    
     if (googleBtn) {
         googleBtn.onclick = () => {
             showNotification("التسجيل عبر Google قيد التطوير حالياً، يرجى استخدام البريد الإلكتروني.", "warning");
         };
     }
-
+    
     if (backToHomeBtn) {
         backToHomeBtn.onclick = () => window.location.href = resolvePath('INDEX');
     }
 }
-

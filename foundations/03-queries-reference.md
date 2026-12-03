@@ -661,16 +661,21 @@ async function searchProducts({ categoryId = null, minPrice = null, maxPrice = n
 ### 2.25 منتجات بمخزون منخفض (للمالك)
 
 ```js
+// ✅ صحيح: جلب الحقلين والفلترة في JS
 async function getLowStockProducts(businessId) {
   const { data, error } = await supabase
     .from('products')
     .select('id, name, stock_quantity, min_stock_alert, image_url')
     .eq('seller_id', businessId)
     .is('deleted_at', null)
-    .lte('stock_quantity', supabase.ref('min_stock_alert'))
     .order('stock_quantity', { ascending: true });
+  
   if (error) throw error;
-  return data || [];
+  
+  // فلترة في JS: stock_quantity <= min_stock_alert
+  return (data || []).filter(product => 
+    product.stock_quantity <= product.min_stock_alert
+  );
 }
 ```
 

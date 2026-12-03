@@ -790,50 +790,73 @@ async function validateCart() {
 ## 5. تدفق الدفع (Payment Flow)
 
 ### 5.1 الدفع بالمحفظة
+┌─────────────────┐
+ │  اختيار         │
+ │  "دفع بالمحفظة" │
+ └────────┬────────┘
+          ▼
+ ┌─────────────────┐
+ │  التحقق من      │
+ │  الرصيد         │
+ └────────┬────────┘
+     ┌────┴────┐
+     ▼         ▼
+   كافي      غير كافي
+     │         │
+     ▼         ▼
+ ┌────────┐  ┌────────────┐
+ │ خصم عبر│  │ توجيه      │
+ │ update_│  │ لشحن       │
+ │ wallet_│  │ المحفظة    │
+ │ balance│  └────────────┘
+ └────┬───┘
+      ▼
+ ┌─────────────────┐
+ │ transaction      │
+ │ (type=payment)   │
+ │ تُنشأ داخل       │
+ │ الدالة الآمنة    │
+ └────────┬────────┘
+          ▼
+ ┌─────────────────┐
+ │  تحديث          │
+ │  payment_status  │
+ │  = 'paid' +      │
+ │  payment_id      │
+ └────────┬────────┘
+          ▼
+ ┌──────────────────────────────────────┐
+ │ ✅ التسوية تتم تلقائياً (لا يستدعي  │
+ │ العميل settle-payment):              │
+ │ - إما عبر RPC مخصص (pay_order_with_ │
+ │   wallet) يُستدعي settle-payment     │
+ │   داخلياً بعد نجاح الخصم             │
+ │ - أو عبر Trigger AFTER UPDATE على    │
+ │   orders.payment_status = 'paid'     │
+ │   يستدعي Edge Function عبر pg_net    │
+ └──────────────────────────────────────┘
 
-~~~
-┌─────────────────┐
-│  اختيار         │
-│  "دفع بالمحفظة" │
-└────────┬────────┘
-         ▼
-┌─────────────────┐
-│  التحقق من      │
-│  الرصيد         │
-└────────┬────────┘
-    ┌────┴────┐
-    ▼         ▼
-  كافي      غير كافي
-    │         │
-    ▼         ▼
-┌────────┐  ┌────────────┐
-│ خصم عبر│  │ توجيه      │
-│ update_│  │ لشحن       │
-│ wallet_│  │ المحفظة    │
-│ balance│  └────────────┘
-└────┬───┘
-     ▼
-┌─────────────────┐
-│ transaction      │
-│ (type=payment)   │
-│ تُنشأ داخل       │
-│ الدالة الآمنة    │
-└────────┬────────┘
-         ▼
-┌─────────────────┐
-│  تحديث          │
-│  payment_status  │
-│  = 'paid' +      │
-│  payment_id      │
-└────────┬────────┘
-         ▼
-┌─────────────────┐
-│ settle-payment   │
-│ (عمولة + محفظة   │
-│  المالك)         │
-└─────────────────┘
-```
+// ✅ الكود الصحيح من جهة العميل:
+async function payOrderWithWallet(orderId, amount) {
+  // 1. خصم من المحفظة (ذري مع قفل FOR UPDATE)
+  const { data, error } = await supabase.rpc('update_wallet_balance', {
+    p_user_id: getCurrentUserId(),
+    p_amount: -amount,
+    p_type: 'payment',
+    p_reference_id: orderId,
+    p_description: 'دفع طلب بالمحفظة'
+  });
+  if (error) throw error;
 
+  // 2. تحديث حالة الطلب
+  await supabase.from('orders')
+    .update({ payment_status: 'paid', payment_method: 'wallet' })
+    .eq('id', orderId);
+
+  // 3. ✅ التسوية تتم تلقائياً عبر Trigger/Edge Function
+  // ❌ لا تستدعِ settle-payment من هنا أبداً
+  return { success: true, data };
+}
 ### 5.2 الدفع بالبطاقة
 
 ```

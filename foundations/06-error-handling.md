@@ -729,8 +729,9 @@ async function handlePaymentSubmit() {
     }
 
     const result = await processPayment();
-    if (result.success) {
-      window.location.replace(resolvePath('PAYMENT_SUCCESS'));
+if (result.success) {
+  window.location.replace(resolvePath('BILLING_PAYMENT_SUCCESS'));
+}
     } else {
       payButton.disabled = false;
       payButton.classList.remove('loading');
